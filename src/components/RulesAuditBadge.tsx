@@ -14,10 +14,13 @@ export function RulesAuditBadge({
   initialScore,
   initialSummary,
 }: RulesAuditBadgeProps) {
-  const [score, setScore] = useState<number | null>(initialScore);
-  const [summary, setSummary] = useState<string | null>(initialSummary);
+  const [score, setScore] = useState<number | null>(null);
+  const [summary, setSummary] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const displayScore = score ?? initialScore;
+  const displaySummary = summary ?? initialSummary;
 
   async function runAudit() {
     setLoading(true);
@@ -45,16 +48,16 @@ export function RulesAuditBadge({
     }
   }
 
-  if (score !== null && summary) {
+  if (displayScore !== null && displaySummary) {
     const tone =
-      score <= 30
+      displayScore <= 30
         ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-        : score <= 65
+        : displayScore <= 65
           ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
           : "border-rose-500/30 bg-rose-500/10 text-rose-300";
 
     const label =
-      score <= 30 ? "Clean Rules" : score <= 65 ? "Rules Warning" : "High UMA Risk";
+      displayScore <= 30 ? "Clean Rules" : displayScore <= 65 ? "Rules Warning" : "High UMA Risk";
 
     return (
       <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${tone}`}>
@@ -63,9 +66,9 @@ export function RulesAuditBadge({
             <ShieldAlert className="h-3.5 w-3.5" />
             AI Shield • {label}
           </span>
-          <span>{score}/100</span>
+          <span>{displayScore}/100</span>
         </div>
-        <p className="mt-1 text-zinc-200">{summary}</p>
+        <p className="mt-1 text-zinc-200">{displaySummary}</p>
       </div>
     );
   }

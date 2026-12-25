@@ -6,7 +6,7 @@ export function getServerSupabaseClient(): SupabaseClient {
 
   if (!url || !serviceKey) {
     throw new Error(
-      "Variables SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY manquantes."
+      "Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY."
     );
   }
 

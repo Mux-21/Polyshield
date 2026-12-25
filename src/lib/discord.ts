@@ -68,6 +68,15 @@ export async function sendDiscordAlert(
     });
   }
 
+  const umaMap: Record<string, string> = {
+    DISPUTED_UMA: "🚨 **ACTIVE UMA DISPUTE**",
+    EXTENDED_REVIEW: "🔎 **UMA EXTENDED REVIEW**",
+    PROPOSED_UMA: "⏱️ **UMA RESOLUTION PROPOSED**",
+  };
+  if (umaMap[alert.umaStatus]) {
+    fields.push({ name: "UMA Status", value: umaMap[alert.umaStatus], inline: true });
+  }
+
   if (alert.rulesRiskScore !== null && alert.rulesSummary) {
     const dot =
       alert.rulesRiskScore <= 30 ? "🟢" : alert.rulesRiskScore <= 65 ? "🟠" : "🔴";

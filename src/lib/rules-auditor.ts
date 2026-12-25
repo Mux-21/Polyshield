@@ -40,22 +40,26 @@ async function fetchMarketRules(
   conditionId: string,
   marketSlug?: string
 ): Promise<MarketRulesData | null> {
-  const byCond = await fetchWithTimeout(
-    `https://gamma-api.polymarket.com/markets?condition_ids=${encodeURIComponent(conditionId)}`,
-    { cache: "no-store" },
-    10_000
-  );
+  try {
+    const byCond = await fetchWithTimeout(
+      `https://gamma-api.polymarket.com/markets?condition_ids=${encodeURIComponent(conditionId)}`,
+      { cache: "no-store" },
+      10_000
+    );
 
-  if (byCond.ok) {
-    const raw: unknown = await byCond.json();
-    const match = (Array.isArray(raw) ? raw[0] : undefined) as Record<string, unknown> | undefined;
-    if (match && typeof match.description === "string" && match.description.trim()) {
-      return {
-        question: String(match.question ?? ""),
-        description: match.description,
-        resolutionSource: typeof match.resolutionSource === "string" ? match.resolutionSource : null,
-      };
+    if (byCond.ok) {
+      const raw: unknown = await byCond.json();
+      const match = (Array.isArray(raw) ? raw[0] : undefined) as Record<string, unknown> | undefined;
+      if (match && typeof match.description === "string" && match.description.trim()) {
+        return {
+          question: String(match.question ?? ""),
+          description: match.description,
+          resolutionSource: typeof match.resolutionSource === "string" ? match.resolutionSource : null,
+        };
+      }
     }
+  } catch (err) {
+    console.warn(`[fetchMarketRules] conditionId lookup failed for ${conditionId}:`, err);
   }
 
   if (marketSlug) {
@@ -94,8 +98,9 @@ async function callGeminiWithRetry(
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   for (let attempt = 1; attempt <= 3; attempt++) {
+    let res: Response;
     try {
-      const res = await fetchWithTimeout(
+      res = await fetchWithTimeout(
         url,
         {
           method: "POST",
@@ -107,38 +112,34 @@ async function callGeminiWithRetry(
         },
         20_000
       );
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-        };
-        const parts = data.candidates?.[0]?.content?.parts ?? [];
-        const text = parts.find((p) => !p.thought && typeof p.text === "string")?.text;
-        if (!text) throw new Error("Empty AI response. Please try again.");
-        return text;
-      }
-
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < 3) {
-        await sleep(attempt * 1200);
-        continue;
-      }
-
-      if (res.status === 503 || res.status === 429) {
-        throw new Error("AI service temporarily busy. Please retry in a few seconds.");
-      }
-
-      throw new Error(`AI audit unavailable (HTTP ${res.status}).`);
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError" && attempt < 3) {
+      if (attempt < 3) {
         await sleep(attempt * 1000);
         continue;
       }
-      if (attempt === 3) {
-        throw err instanceof Error
-          ? err
-          : new Error("AI audit timed out. Please retry.");
-      }
+      throw err instanceof Error ? err : new Error("AI audit timed out. Please retry.");
     }
+
+    if (res.ok) {
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+      };
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const text = parts.find((p) => !p.thought && typeof p.text === "string")?.text;
+      if (!text) throw new Error("Empty AI response. Please try again.");
+      return text;
+    }
+
+    if (RETRYABLE_STATUSES.has(res.status) && attempt < 3) {
+      await sleep(attempt * 1200);
+      continue;
+    }
+
+    if (res.status === 503 || res.status === 429) {
+      throw new Error("AI service temporarily busy. Please retry in a few seconds.");
+    }
+
+    throw new Error(`AI audit unavailable (HTTP ${res.status}).`);
   }
 
   throw new Error("AI service temporarily busy. Please retry in a few seconds.");
