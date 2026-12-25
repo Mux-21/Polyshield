@@ -34,12 +34,12 @@ export function RulesAuditBadge({
         error?: string;
       };
       if (!res.ok || typeof data.rules_risk_score !== "number" || !data.rules_summary) {
-        throw new Error(data.error ?? "Impossible d'auditer ce marché.");
+        throw new Error(data.error ?? "Unable to audit this market.");
       }
       setScore(data.rules_risk_score);
       setSummary(data.rules_summary);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur réseau.");
+      setError(err instanceof Error ? err.message : "Network error.");
     } finally {
       setLoading(false);
     }
@@ -54,7 +54,7 @@ export function RulesAuditBadge({
           : "border-rose-500/30 bg-rose-500/10 text-rose-300";
 
     const label =
-      score <= 30 ? "Clean rules" : score <= 65 ? "Rules Warning" : "Risque piège UMA";
+      score <= 30 ? "Clean Rules" : score <= 65 ? "Rules Warning" : "High UMA Risk";
 
     return (
       <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${tone}`}>
@@ -83,7 +83,7 @@ export function RulesAuditBadge({
         ) : (
           <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
         )}
-        {loading ? "Audit des règles UMA..." : "Audit rules (AI)"}
+        {loading ? "Auditing UMA rules..." : "Audit rules (AI)"}
       </button>
       {error && <span className="text-xs text-rose-400">{error}</span>}
     </div>

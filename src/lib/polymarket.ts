@@ -31,6 +31,9 @@ const PositionSchema = z
     outcome: z.string().nullable().optional(),
     current_size: z.coerce.number().nullable().optional(),
     size: z.coerce.number().nullable().optional(),
+    current_value: z.coerce.number().nullable().optional(),
+    cur_price: z.coerce.number().nullable().optional(),
+    avg_price: z.coerce.number().nullable().optional(),
     mergeable: z.boolean().nullable().optional(),
   })
   .passthrough();
@@ -50,9 +53,24 @@ const OrderBookSchema = z
   .passthrough();
 
 export type PolymarketTrade = z.infer<typeof TradeSchema>;
-export interface HedgeCheckResult { isHedged: boolean; reason: string | null; }
-export interface FreshWalletResult { isFresh: boolean; marketsTraded: number | null; }
-export interface UmaStatusResult { hasAlert: boolean; statusLabel: string; }
+
+export interface HedgeCheckResult {
+  isHedged: boolean;
+  verified: boolean;
+  totalMarketExposureUsd: number | null;
+  reason: string | null;
+}
+
+export interface FreshWalletResult {
+  isFresh: boolean;
+  marketsTraded: number | null;
+}
+
+export interface UmaStatusResult {
+  hasAlert: boolean;
+  statusLabel: "CLEAR" | "PROPOSED_UMA" | "EXTENDED_REVIEW" | "DISPUTED_UMA";
+}
+
 export interface ExecutionCheckResult {
   executablePrice: number;
   slippagePct: number;
@@ -66,10 +84,10 @@ async function fetchJson(url: string, timeoutMs = 10_000): Promise<unknown> {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
-      headers: { Accept: "application/json", "User-Agent": "PolyShieldRadar/1.0" },
+      headers: { Accept: "application/json", "User-Agent": "PolyShieldRadar/1.1" },
       signal: controller.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status} sur ${url}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
     return await res.json();
   } finally {
     clearTimeout(timer);
@@ -80,7 +98,7 @@ export async function fetchRecentTrades(limit = 200): Promise<PolymarketTrade[]>
   const url = `${DATA_API_BASE}/trades?limit=${limit}&taker_only=true`;
   const parsed = TradesResponseSchema.safeParse(await fetchJson(url));
   if (!parsed.success) {
-    throw new Error(`Format /v2/trades inattendu: ${parsed.error.message}`);
+    throw new Error(`Unexpected /v2/trades payload: ${parsed.error.message}`);
   }
   return parsed.data.data;
 }
@@ -92,20 +110,60 @@ export async function checkWalletHedge(
   try {
     const url = `${DATA_API_BASE}/positions?user=${encodeURIComponent(wallet)}&condition=${encodeURIComponent(conditionId)}&status=OPEN&limit=50`;
     const parsed = PositionsResponseSchema.safeParse(await fetchJson(url));
-    if (!parsed.success) return { isHedged: false, reason: null };
+    if (!parsed.success) {
+      return {
+        isHedged: false,
+        verified: false,
+        totalMarketExposureUsd: null,
+        reason: "Unparseable positions response",
+      };
+    }
 
     const active = parsed.data.data.filter((p) => (p.current_size ?? p.size ?? 0) > 1);
+    const totalExposure = active.reduce((sum, p) => {
+      if (typeof p.current_value === "number" && Number.isFinite(p.current_value) && p.current_value > 0) {
+        return sum + p.current_value;
+      }
+      const shares = p.current_size ?? p.size ?? 0;
+      const unitPrice = p.cur_price ?? p.avg_price ?? 0;
+      return sum + shares * unitPrice;
+    }, 0);
+
+    const roundedExposure = totalExposure > 0 ? Math.round(totalExposure) : null;
+
     if (active.some((p) => p.mergeable === true)) {
-      return { isHedged: true, reason: "Position marquée mergeable (YES+NO)" };
+      return {
+        isHedged: true,
+        verified: true,
+        totalMarketExposureUsd: roundedExposure,
+        reason: "Position flagged mergeable (YES+NO)",
+      };
     }
+
     const distinct = new Set(active.map((p) => p.token_id ?? p.outcome ?? "unknown"));
     if (distinct.size >= 2) {
-      return { isHedged: true, reason: "Le wallet détient plusieurs issues opposées" };
+      return {
+        isHedged: true,
+        verified: true,
+        totalMarketExposureUsd: roundedExposure,
+        reason: "Wallet holds multiple opposing outcomes",
+      };
     }
-    return { isHedged: false, reason: null };
+
+    return {
+      isHedged: false,
+      verified: true,
+      totalMarketExposureUsd: roundedExposure,
+      reason: null,
+    };
   } catch (err) {
-    console.warn(`[checkWalletHedge] Impossible de vérifier ${wallet}:`, err);
-    return { isHedged: false, reason: null };
+    console.warn(`[checkWalletHedge] Unable to verify ${wallet}:`, err);
+    return {
+      isHedged: false,
+      verified: false,
+      totalMarketExposureUsd: null,
+      reason: "Positions API unavailable",
+    };
   }
 }
 
@@ -127,13 +185,13 @@ export async function checkOrderbookExecution(
   try {
     const url = `${CLOB_API_BASE}/book?token_id=${encodeURIComponent(tokenId)}`;
     const parsed = OrderBookSchema.safeParse(await fetchJson(url));
-    if (!parsed.success) return fail("Carnet d'ordres illisible");
+    if (!parsed.success) return fail("Unreadable orderbook");
 
     const levels =
       side === "BUY"
         ? [...parsed.data.asks].sort((a, b) => a.price - b.price)
         : [...parsed.data.bids].sort((a, b) => b.price - a.price);
-    if (levels.length === 0) return fail("Carnet vide");
+    if (levels.length === 0) return fail("Empty orderbook");
 
     const limitPrice = side === "BUY" ? whalePrice * 1.03 : whalePrice * 0.97;
     let liq3Pct = 0;
@@ -155,7 +213,7 @@ export async function checkOrderbookExecution(
     }
 
     if (shares === 0 || remaining > targetUsd * 0.5) {
-      return fail(`Liquidité trop faible pour exécuter ${targetUsd} $`, liq3Pct);
+      return fail(`Insufficient liquidity to fill $${targetUsd}`, liq3Pct);
     }
 
     const execPrice = spent / shares;
@@ -166,12 +224,19 @@ export async function checkOrderbookExecution(
     const slipPct = Number(rawSlip.toFixed(2));
 
     if (slipPct > maxSlippagePct) {
-      return fail(`Prix déjà trop décalé (+${slipPct}% de slippage)`, liq3Pct, execPrice, slipPct);
+      return fail(`Slippage too high (+${slipPct}%)`, liq3Pct, execPrice, slipPct);
     }
-    return { executablePrice: execPrice, slippagePct: slipPct, liquidityWithin3PctUsd: liq3Pct, isCopyable: true, reason: null };
+
+    return {
+      executablePrice: execPrice,
+      slippagePct: slipPct,
+      liquidityWithin3PctUsd: liq3Pct,
+      isCopyable: true,
+      reason: null,
+    };
   } catch (err) {
-    console.warn(`[checkOrderbookExecution] Erreur CLOB ${tokenId}:`, err);
-    return fail("Carnet CLOB indisponible (404 ou timeout)");
+    console.warn(`[checkOrderbookExecution] CLOB error ${tokenId}:`, err);
+    return fail("CLOB orderbook unavailable (404 or timeout)");
   }
 }
 
@@ -210,14 +275,18 @@ export async function checkUmaResolutionStatus(conditionId: string): Promise<Uma
     const wasDisputed = item.was_disputed === true;
     const extendedReview = item.extended_review === true;
 
-    if (wasDisputed || extendedReview || status === "disputed") {
+    if (wasDisputed || status === "disputed") {
       return { hasAlert: true, statusLabel: "DISPUTED_UMA" };
+    }
+    if (extendedReview) {
+      return { hasAlert: true, statusLabel: "EXTENDED_REVIEW" };
     }
     if (status === "proposed" || status === "reproposed") {
       return { hasAlert: true, statusLabel: "PROPOSED_UMA" };
     }
     return { hasAlert: false, statusLabel: "CLEAR" };
-  } catch {
-    return { hasAlert: false, statusLabel: "UNKNOWN" };
+  } catch (err) {
+    console.warn(`[checkUmaResolutionStatus] Fallback CLEAR on ${conditionId}:`, err);
+    return { hasAlert: false, statusLabel: "CLEAR" };
   }
 }

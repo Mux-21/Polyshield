@@ -22,14 +22,30 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchMarketRules(
   conditionId: string,
   marketSlug?: string
 ): Promise<MarketRulesData | null> {
-  const byCond = await fetch(
+  const byCond = await fetchWithTimeout(
     `https://gamma-api.polymarket.com/markets?condition_ids=${encodeURIComponent(conditionId)}`,
-    { cache: "no-store" }
+    { cache: "no-store" },
+    10_000
   );
+
   if (byCond.ok) {
     const raw: unknown = await byCond.json();
     const match = (Array.isArray(raw) ? raw[0] : undefined) as Record<string, unknown> | undefined;
@@ -41,58 +57,91 @@ async function fetchMarketRules(
       };
     }
   }
+
   if (marketSlug) {
-    const bySlug = await fetch(
+    const bySlug = await fetchWithTimeout(
       `https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(marketSlug)}`,
-      { cache: "no-store" }
+      { cache: "no-store" },
+      10_000
     );
     if (bySlug.ok) {
       const raw: unknown = await bySlug.json();
-      const firstEvent = (Array.isArray(raw) ? raw[0] : undefined) as { markets?: Record<string, unknown>[] } | undefined;
+      const firstEvent = (Array.isArray(raw) ? raw[0] : undefined) as
+        | { markets?: Record<string, unknown>[] }
+        | undefined;
       const markets = Array.isArray(firstEvent?.markets) ? firstEvent.markets : [];
-      const match = markets.find((m) => String(m.conditionId ?? "") === conditionId) ?? markets[0];
+      const match =
+        markets.find((m) => String(m.conditionId ?? "") === conditionId) ?? markets[0];
       if (match && typeof match.description === "string" && match.description.trim()) {
         return {
           question: String(match.question ?? ""),
           description: match.description,
-          resolutionSource: typeof match.resolutionSource === "string" ? match.resolutionSource : null,
+          resolutionSource:
+            typeof match.resolutionSource === "string" ? match.resolutionSource : null,
         };
       }
     }
   }
+
   return null;
 }
 
-async function callGeminiWithRetry(model: string, apiKey: string, prompt: string): Promise<string> {
+async function callGeminiWithRetry(
+  model: string,
+  apiKey: string,
+  prompt: string
+): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
-      }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
-      };
-      const parts = data.candidates?.[0]?.content?.parts ?? [];
-      const text = parts.find((p) => !p.thought && typeof p.text === "string")?.text;
-      if (!text) throw new Error("Réponse vide de l'IA. Réessaie dans un instant.");
-      return text;
+    try {
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+          }),
+        },
+        20_000
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+        };
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const text = parts.find((p) => !p.thought && typeof p.text === "string")?.text;
+        if (!text) throw new Error("Empty AI response. Please try again.");
+        return text;
+      }
+
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < 3) {
+        await sleep(attempt * 1200);
+        continue;
+      }
+
+      if (res.status === 503 || res.status === 429) {
+        throw new Error("AI service temporarily busy. Please retry in a few seconds.");
+      }
+
+      throw new Error(`AI audit unavailable (HTTP ${res.status}).`);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError" && attempt < 3) {
+        await sleep(attempt * 1000);
+        continue;
+      }
+      if (attempt === 3) {
+        throw err instanceof Error
+          ? err
+          : new Error("AI audit timed out. Please retry.");
+      }
     }
-    if (RETRYABLE_STATUSES.has(res.status) && attempt < 3) {
-      await sleep(attempt * 1200);
-      continue;
-    }
-    if (res.status === 503 || res.status === 429) {
-      throw new Error("Service IA momentanément saturé, réessaie dans quelques secondes.");
-    }
-    throw new Error(`Audit IA indisponible (code ${res.status}).`);
   }
-  throw new Error("Service IA momentanément saturé, réessaie dans quelques secondes.");
+
+  throw new Error("AI service temporarily busy. Please retry in a few seconds.");
 }
 
 export async function auditMarketRules(params: {
@@ -101,22 +150,23 @@ export async function auditMarketRules(params: {
   marketSlug?: string;
 }): Promise<RulesAuditResult> {
   const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) throw new Error("GEMINI_API_KEY manquante côté serveur.");
+  if (!apiKey) throw new Error("Missing GEMINI_API_KEY on server.");
 
   const rules = await fetchMarketRules(params.conditionId, params.marketSlug);
-  if (!rules) throw new Error("Règles Polymarket introuvables pour ce marché.");
+  if (!rules) throw new Error("Polymarket rules not found for this market.");
 
   const model = process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
   const todayIso = new Date().toISOString().slice(0, 10);
+
   const prompt = [
     "You are a senior auditor assessing Polymarket resolution risks and UMA oracle rules.",
-    `Date actuelle (UTC) : ${todayIso}. Utilise impérativement cette date comme référence temporelle.`,
+    `Current date (UTC): ${todayIso}. Strictly use this date as your temporal reference.`,
     "Analyze the rules below and detect traps: unclear source, subjective interpretation, timezone/date ambiguity, cancellation/50-50 clause, or misleading definitions compared to the title.",
     'Respond ONLY in strict JSON: {"score": <integer 0 to 100>, "summary": "<concise diagnosis in English, max 220 characters>"}.',
     "Scale: 0-30 = clear/objective rules; 31-65 = grey areas or strict conditions to watch; 66-100 = high UMA dispute risk or trap.",
     "",
     `Title: ${rules.question || params.marketTitle}`,
-    `Declared source: ${rules.resolutionSource ?? "Non précisée"}`,
+    `Declared source: ${rules.resolutionSource ?? "Not specified"}`,
     `Official rules:\n${rules.description.slice(0, 4500)}`,
   ].join("\n");
 

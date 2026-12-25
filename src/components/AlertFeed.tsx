@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Briefcase,
   Droplets,
   ExternalLink,
   Flame,
@@ -17,6 +18,12 @@ import { RulesAuditBadge } from "@/components/RulesAuditBadge";
 
 type FilterMode = "ALL" | "FRESH" | "UMA";
 
+const ACTIVE_UMA_FLAGS = new Set([
+  "DISPUTED_UMA",
+  "EXTENDED_REVIEW",
+  "PROPOSED_UMA",
+]);
+
 const usdFmt = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -27,9 +34,9 @@ function fmtCents(price: number): string {
   return `${(Number(price) * 100).toFixed(1)}¢`;
 }
 
-function fmtDate(iso: string): string {
-  const parts = new Intl.DateTimeFormat("fr-BE", {
-    timeZone: "Europe/Brussels",
+function fmtDateUtc(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
@@ -37,7 +44,7 @@ function fmtDate(iso: string): string {
     hour12: false,
   }).formatToParts(new Date(iso));
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
-  return `${get("day")}/${get("month")} ${get("hour")}:${get("minute")}`;
+  return `${get("day")}/${get("month")} ${get("hour")}:${get("minute")} UTC`;
 }
 
 export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAlert[] }) {
@@ -50,8 +57,12 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
     const q = query.trim().toLowerCase();
     return alerts.filter((a) => {
       if (filter === "FRESH" && !a.is_fresh_wallet) return false;
-      if (filter === "UMA" && a.uma_status === "CLEAR") return false;
-      if (q && !a.market_title.toLowerCase().includes(q) && !a.wallet_label.toLowerCase().includes(q)) {
+      if (filter === "UMA" && !ACTIVE_UMA_FLAGS.has(a.uma_status)) return false;
+      if (
+        q &&
+        !a.market_title.toLowerCase().includes(q) &&
+        !a.wallet_label.toLowerCase().includes(q)
+      ) {
         return false;
       }
       return true;
@@ -70,17 +81,26 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
         <div>
           <div className="flex items-center gap-2.5">
             {tenant.logo_url || tenant.slug === "main" ? (
-              <img src={tenant.logo_url ?? "/logo.png"} alt={tenant.name} className="h-8 w-8 shrink-0 object-contain" />
+              <img
+                src={tenant.logo_url ?? "/logo.png"}
+                alt={tenant.name}
+                className="h-8 w-8 shrink-0 object-contain"
+              />
             ) : (
-              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tenant.brand_color }} />
+              <span
+                className="h-3 w-3 rounded-full"
+                style={{ backgroundColor: tenant.brand_color }}
+              />
             )}
-            <h1 className="text-2xl font-bold tracking-tight text-white">{tenant.name}</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              {tenant.name}
+            </h1>
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-400">
               LIVE • VERIFIED
             </span>
           </div>
           <p className="mt-1 text-sm text-zinc-400">
-            Seuil actif : {usdFmt.format(tenant.min_whale_usd)} • Anti-Hedge, Slippage CLOB &amp; Radar UMA vérifiés
+            Active threshold: {usdFmt.format(tenant.min_whale_usd)} • Anti-Hedge, CLOB Slippage &amp; UMA Radar verified
           </p>
         </div>
 
@@ -91,17 +111,17 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
           className="inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-sm font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${isPending ? "animate-spin" : ""}`} />
-          {isPending ? "Actualisation..." : "Actualiser"}
+          {isPending ? "Refreshing..." : "Refresh"}
         </button>
       </header>
 
       <section className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-          <p className="text-xs text-zinc-400">Signaux validés</p>
+          <p className="text-xs text-zinc-400">Validated Signals</p>
           <p className="mt-1 text-2xl font-bold text-white">{alerts.length}</p>
         </div>
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-          <p className="text-xs text-zinc-400">Volume filtré</p>
+          <p className="text-xs text-zinc-400">Filtered Volume</p>
           <p className="mt-1 text-2xl font-bold text-white">{usdFmt.format(totalVol)}</p>
         </div>
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
@@ -109,7 +129,7 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
           <p className="mt-1 text-2xl font-bold text-amber-400">{freshCount}</p>
         </div>
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-          <p className="text-xs text-zinc-400">Slippage moyen</p>
+          <p className="text-xs text-zinc-400">Avg Slippage</p>
           <p className="mt-1 text-2xl font-bold text-emerald-400">{avgSlip}%</p>
         </div>
       </section>
@@ -121,8 +141,8 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filtrer par marché ou wallet..."
-            aria-label="Filtrer par marché ou wallet"
+            placeholder="Filter by market or wallet..."
+            aria-label="Filter by market or wallet"
             className="w-full rounded-lg border border-zinc-800 bg-zinc-900 py-2 pl-9 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none"
           />
         </div>
@@ -138,7 +158,7 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
                   : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800"
               }`}
             >
-              {mode === "ALL" ? "Tous" : mode === "FRESH" ? "Fresh Wallets" : "Alertes UMA"}
+              {mode === "ALL" ? "All" : mode === "FRESH" ? "Fresh Wallets" : "UMA Alerts"}
             </button>
           ))}
         </div>
@@ -146,9 +166,9 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
 
       {filtered.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 p-10 text-center">
-          <p className="text-sm font-medium text-zinc-300">Aucun signal ne correspond à ce filtre.</p>
+          <p className="text-sm font-medium text-zinc-300">No signals match this filter.</p>
           <p className="mt-1 text-xs text-zinc-500">
-            Lance ton scanner pour alimenter le flux en temps réel.
+            New verified whale trades appear here automatically every 30 seconds.
           </p>
         </div>
       ) : (
@@ -157,7 +177,13 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
             const marketUrl = a.market_slug
               ? `https://polymarket.com/event/${encodeURIComponent(a.market_slug)}`
               : "https://polymarket.com";
-            const walletUrl = `https://polymarket.com/profile/${encodeURIComponent(a.proxy_wallet)}`;
+            const walletUrl = `https://polymarket.com/profile/${encodeURIComponent(
+              a.proxy_wallet
+            )}`;
+            const hasUmaFlag = ACTIVE_UMA_FLAGS.has(a.uma_status);
+            const showExposure =
+              typeof a.wallet_market_exposure_usd === "number" &&
+              a.wallet_market_exposure_usd > Number(a.whale_usd);
 
             return (
               <article
@@ -174,17 +200,24 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
                             : "bg-rose-500/15 text-rose-400"
                         }`}
                       >
-                        {a.side} {a.outcome}
+                        {a.side === "SELL" ? `EXIT (${a.outcome})` : `BUY ${a.outcome}`}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-xs text-emerald-300">
-                        <ShieldCheck className="h-3.5 w-3.5" /> Anti-Hedge OK
-                      </span>
+                      {a.hedge_verified !== false && (
+                        <span className="inline-flex items-center gap-1 rounded bg-zinc-800 px-2 py-0.5 text-xs text-emerald-300">
+                          <ShieldCheck className="h-3.5 w-3.5" /> Anti-Hedge OK
+                        </span>
+                      )}
                       {a.is_fresh_wallet && (
                         <span className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">
                           <Flame className="h-3.5 w-3.5" /> Fresh Wallet ({a.markets_traded ?? "?"})
                         </span>
                       )}
-                      {a.uma_status !== "CLEAR" && (
+                      {showExposure && (
+                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-300">
+                          <Briefcase className="h-3.5 w-3.5" /> Exposure {usdFmt.format(a.wallet_market_exposure_usd!)}
+                        </span>
+                      )}
+                      {hasUmaFlag && (
                         <span className="inline-flex items-center gap-1 rounded bg-rose-500/15 px-2 py-0.5 text-xs font-medium text-rose-300">
                           <AlertTriangle className="h-3.5 w-3.5" /> {a.uma_status}
                         </span>
@@ -195,7 +228,7 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
 
                   <div className="text-left sm:text-right">
                     <p className="text-xl font-bold text-white">{usdFmt.format(a.whale_usd)}</p>
-                    <p className="text-xs text-zinc-500">{fmtDate(a.trade_timestamp)}</p>
+                    <p className="text-xs text-zinc-500">{fmtDateUtc(a.trade_timestamp)}</p>
                   </div>
                 </div>
 
@@ -208,10 +241,17 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Droplets className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Liquidity ±3% : <b>{usdFmt.format(a.liquidity_within_3pct_usd)}</b></span>
+                    <span>
+                      Liquidity ±3%: <b>{usdFmt.format(a.liquidity_within_3pct_usd)}</b>
+                    </span>
                   </div>
                   <div className="flex items-center justify-between gap-2 sm:justify-end">
-                    <a href={walletUrl} target="_blank" rel="noreferrer" className="text-zinc-400 underline hover:text-white">
+                    <a
+                      href={walletUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-zinc-400 underline hover:text-white"
+                    >
                       {a.wallet_label}
                     </a>
                     <a
@@ -224,6 +264,7 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
                     </a>
                   </div>
                 </div>
+
                 <RulesAuditBadge
                   alertId={a.id}
                   initialScore={a.rules_risk_score}

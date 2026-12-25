@@ -16,12 +16,37 @@ async function safeSendDm(
   botToken: string,
   chatId: string | null,
   text: string
-): Promise<void> {
-  if (!chatId) return;
+): Promise<boolean> {
+  if (!chatId) return false;
   try {
     await sendTelegramMessage(botToken, chatId, text);
+    return true;
   } catch (err) {
-    console.error(`  ⚠️ Échec DM Telegram (${chatId}) :`, err);
+    console.error(`  ⚠️ Telegram DM failed (${chatId}):`, err);
+    return false;
+  }
+}
+
+async function notifyClientOrFallbackOwner(params: {
+  botToken: string;
+  ownerChatId: string;
+  tenant: BillableTenant;
+  stageLabel: string;
+  clientText: string;
+}): Promise<void> {
+  const sent = await safeSendDm(
+    params.botToken,
+    params.tenant.admin_telegram_id,
+    params.clientText
+  );
+
+  if (!sent) {
+    const safeName = escapeHtml(params.tenant.name);
+    await safeSendDm(
+      params.botToken,
+      params.ownerChatId,
+      `⚠️ <b>Billing DM failed (${params.stageLabel}):</b> unable to message admin of <b>${safeName}</b> (<code>/t/${escapeHtml(params.tenant.slug)}</code>). They likely did not press /start on the bot or admin_telegram_id is missing.`
+    );
   }
 }
 
@@ -43,7 +68,7 @@ export async function checkTenantSubscriptions(
   if (error || !tenants || tenants.length === 0) return;
 
   const now = Date.now();
-  const walletLine = `💳 <b>Adresse USDC (Polygon) :</b> <code>${escapeHtml(polygonWallet)}</code>`;
+  const walletLine = `💳 <b>USDC Address (Polygon):</b> <code>${escapeHtml(polygonWallet)}</code>`;
 
   for (const t of tenants) {
     const expiresMs = new Date(t.subscription_expires_at).getTime();
@@ -61,26 +86,30 @@ export async function checkTenantSubscriptions(
         .update({ is_active: false, last_reminder_stage: "suspended" })
         .eq("id", t.id);
 
-      await safeSendDm(
+      await notifyClientOrFallbackOwner({
         botToken,
-        t.admin_telegram_id,
-        `⛔ <b>${safeName} — Accès suspendu</b>\n\nLa période de grâce de ${grace} jours est écoulée. Le flux Telegram et le dashboard sont mis en pause.\n\nPour réactiver immédiatement, envoie <b>${price} USDC (Polygon)</b> :\n${walletLine}\nPuis réponds avec ton hash de transaction (tx_hash).`
-      );
+        ownerChatId,
+        tenant: t,
+        stageLabel: "suspended",
+        clientText: `⛔ <b>${safeName} — Access Suspended</b>\n\nYour ${grace}-day grace period has ended. Telegram/Discord alerts and your dashboard are now paused.\n\nTo reactivate immediately, send <b>${price} USDC (Polygon)</b>:\n${walletLine}\nThen reply with your transaction hash (tx_hash).`,
+      });
       await safeSendDm(
         botToken,
         ownerChatId,
-        `⛔ <b>Coupure auto client :</b> ${safeName} (<code>/t/${escapeHtml(t.slug)}</code>) suspendu après ${grace}j de grâce.`
+        `⛔ <b>Auto-suspended tenant:</b> ${safeName} (<code>/t/${escapeHtml(t.slug)}</code>) after ${grace}d grace period.`
       );
-      console.log(`  ⛔ Tenant suspendu automatiquement : ${t.slug}`);
+      console.log(`  ⛔ Tenant auto-suspended: ${t.slug}`);
       continue;
     }
 
     if (daysLeft <= -(grace - 1) && stage !== "d+4" && stage !== "suspended") {
-      await safeSendDm(
+      await notifyClientOrFallbackOwner({
         botToken,
-        t.admin_telegram_id,
-        `🚨 <b>${safeName} — Dernier rappel avant coupure</b>\n\nTon accès sera suspendu automatiquement <b>demain</b>. Envoie <b>${price} USDC (Polygon)</b> pour garder ton flux actif sans coupure :\n${walletLine}`
-      );
+        ownerChatId,
+        tenant: t,
+        stageLabel: "d+4",
+        clientText: `🚨 <b>${safeName} — Final Reminder Before Pause</b>\n\nYour radar will pause automatically <b>tomorrow</b>. Send <b>${price} USDC (Polygon)</b> to keep your VIP feed running without interruption:\n${walletLine}`,
+      });
       await supabase
         .from("tenants")
         .update({ last_reminder_stage: "d+4" })
@@ -89,11 +118,13 @@ export async function checkTenantSubscriptions(
     }
 
     if (daysLeft <= 0 && !["d+1", "d+4", "suspended"].includes(stage ?? "")) {
-      await safeSendDm(
+      await notifyClientOrFallbackOwner({
         botToken,
-        t.admin_telegram_id,
-        `⚠️ <b>${safeName} — Abonnement expiré</b>\n\nTon flux reste actif pendant <b>${grace} jours de grâce</b> pour ne pas gêner tes membres.\nRenouvellement : <b>${price} USDC (Polygon)</b>\n${walletLine}`
-      );
+        ownerChatId,
+        tenant: t,
+        stageLabel: "d+1",
+        clientText: `⚠️ <b>${safeName} — Subscription Expired</b>\n\nYour feed remains live for a <b>${grace}-day grace period</b> so your members are not interrupted.\nRenewal: <b>${price} USDC (Polygon)</b>\n${walletLine}`,
+      });
       await supabase
         .from("tenants")
         .update({ last_reminder_stage: "d+1" })
@@ -102,11 +133,13 @@ export async function checkTenantSubscriptions(
     }
 
     if (daysLeft <= 3 && daysLeft > 0 && !stage) {
-      await safeSendDm(
+      await notifyClientOrFallbackOwner({
         botToken,
-        t.admin_telegram_id,
-        `🔔 <b>${safeName} — Renouvellement dans 3 jours</b>\n\nPour prolonger ton accès de 30 jours, envoie <b>${price} USDC (Polygon)</b> :\n${walletLine}\nPuis envoie ton tx_hash pour validation.`
-      );
+        ownerChatId,
+        tenant: t,
+        stageLabel: "d-3",
+        clientText: `🔔 <b>${safeName} — Renewal in 3 Days</b>\n\nTo extend your white-label radar for 30 days, send <b>${price} USDC (Polygon)</b>:\n${walletLine}\nThen reply with your tx_hash for instant activation.`,
+      });
       await supabase
         .from("tenants")
         .update({ last_reminder_stage: "d-3" })

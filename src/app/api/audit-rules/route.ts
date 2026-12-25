@@ -30,10 +30,7 @@ export async function POST(req: Request) {
     const rawBody: unknown = await req.json();
     const parsed = BodySchema.safeParse(rawBody);
     if (!parsed.success) {
-      return NextResponse.json(
-        { error: "Identifiant d'alerte invalide." },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "Invalid alert ID." }, { status: 400 });
     }
 
     const sb = getServerSupabaseClient();
@@ -47,7 +44,7 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (alertErr || !alert) {
-      return NextResponse.json({ error: "Alerte introuvable." }, { status: 404 });
+      return NextResponse.json({ error: "Alert not found." }, { status: 404 });
     }
 
     const { data: tenant } = await sb
@@ -58,10 +55,11 @@ export async function POST(req: Request) {
 
     if (!tenant?.is_active) {
       return NextResponse.json(
-        { error: "Espace suspendu ou inactif." },
+        { error: "Workspace is paused or inactive." },
         { status: 403 }
       );
     }
+
     if (alert.rules_risk_score !== null && alert.rules_summary) {
       return NextResponse.json({
         rules_risk_score: alert.rules_risk_score,
@@ -86,7 +84,8 @@ export async function POST(req: Request) {
           rules_risk_score: sharedAudit.rules_risk_score,
           rules_summary: sharedAudit.rules_summary,
         })
-        .eq("id", alert.id);
+        .eq("condition_id", alert.condition_id)
+        .is("rules_risk_score", null);
 
       return NextResponse.json({
         rules_risk_score: sharedAudit.rules_risk_score,
@@ -102,7 +101,7 @@ export async function POST(req: Request) {
 
     if (!checkRateLimit(ip)) {
       return NextResponse.json(
-        { error: "Trop d'audits IA demandés. Réessaie dans quelques minutes." },
+        { error: "Too many AI audit requests. Please retry in a few minutes." },
         { status: 429 }
       );
     }
@@ -119,10 +118,14 @@ export async function POST(req: Request) {
         rules_risk_score: audit.score,
         rules_summary: audit.summary,
       })
-      .eq("id", alert.id);
+      .eq("condition_id", alert.condition_id)
+      .is("rules_risk_score", null);
 
     if (updateErr) {
-      return NextResponse.json({ error: updateErr.message }, { status: 500 });
+      return NextResponse.json(
+        { error: "Failed to save AI audit result." },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({
@@ -132,7 +135,7 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : "Erreur interne lors de l'audit IA.";
+      err instanceof Error ? err.message : "Internal error during AI audit.";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
