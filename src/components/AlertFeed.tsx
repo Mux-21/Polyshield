@@ -199,12 +199,12 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
                   <div className="flex items-center gap-1.5">
                     <Zap className="h-3.5 w-3.5 text-emerald-400" />
                     <span>
-                      Whale <b>{fmtCents(a.whale_price)}</b> → Réel <b>{fmtCents(a.executable_price)}</b> ({a.slippage_pct >= 0 ? "+" : ""}{a.slippage_pct}%)
+                      Whale <b>{fmtCents(a.whale_price)}</b> → Real <b>{fmtCents(a.executable_price)}</b> ({a.slippage_pct >= 0 ? "+" : ""}{a.slippage_pct}%)
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <Droplets className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Liquidité ±3% : <b>{usdFmt.format(a.liquidity_within_3pct_usd)}</b></span>
+                    <span>Liquidity ±3% : <b>{usdFmt.format(a.liquidity_within_3pct_usd)}</b></span>
                   </div>
                   <div className="flex items-center justify-between gap-2 sm:justify-end">
                     <a href={walletUrl} target="_blank" rel="noreferrer" className="text-zinc-400 underline hover:text-white">

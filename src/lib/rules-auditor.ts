@@ -109,15 +109,15 @@ export async function auditMarketRules(params: {
   const model = process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite";
   const todayIso = new Date().toISOString().slice(0, 10);
   const prompt = [
-    "Tu es un auditeur senior des risques de résolution Polymarket / oracle UMA.",
+    "You are a senior auditor assessing Polymarket resolution risks and UMA oracle rules.",
     `Date actuelle (UTC) : ${todayIso}. Utilise impérativement cette date comme référence temporelle.`,
-    "Analyse les règles ci-dessous et détecte les pièges : source floue, interprétation subjective, ambiguïté de fuseau horaire/date, clause d'annulation/50-50, ou définition trompeuse vs le titre.",
-    'Réponds UNIQUEMENT en JSON strict : {"score": <entier 0 à 100>, "summary": "<diagnostic en français, max 220 caractères>"}.',
-    "Barème : 0-30 = règles objectives/claires ; 31-65 = zones grises ou conditions strictes à surveiller ; 66-100 = risque élevé de litige UMA ou piège.",
+    "Analyze the rules below and detect traps: unclear source, subjective interpretation, timezone/date ambiguity, cancellation/50-50 clause, or misleading definitions compared to the title.",
+    'Respond ONLY in strict JSON: {"score": <integer 0 to 100>, "summary": "<concise diagnosis in English, max 220 characters>"}.',
+    "Scale: 0-30 = clear/objective rules; 31-65 = grey areas or strict conditions to watch; 66-100 = high UMA dispute risk or trap.",
     "",
-    `Titre : ${rules.question || params.marketTitle}`,
-    `Source déclarée : ${rules.resolutionSource ?? "Non précisée"}`,
-    `Règles officielles :\n${rules.description.slice(0, 4500)}`,
+    `Title: ${rules.question || params.marketTitle}`,
+    `Declared source: ${rules.resolutionSource ?? "Non précisée"}`,
+    `Official rules:\n${rules.description.slice(0, 4500)}`,
   ].join("\n");
 
   const rawText = await callGeminiWithRetry(model, apiKey, prompt);

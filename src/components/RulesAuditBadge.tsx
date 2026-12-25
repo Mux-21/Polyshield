@@ -54,14 +54,14 @@ export function RulesAuditBadge({
           : "border-rose-500/30 bg-rose-500/10 text-rose-300";
 
     const label =
-      score <= 30 ? "Règles propres" : score <= 65 ? "Vigilance règles" : "Risque piège UMA";
+      score <= 30 ? "Clean rules" : score <= 65 ? "Rules Warning" : "Risque piège UMA";
 
     return (
       <div className={`mt-3 rounded-lg border px-3 py-2 text-xs ${tone}`}>
         <div className="flex items-center justify-between gap-2 font-semibold">
           <span className="inline-flex items-center gap-1.5">
             <ShieldAlert className="h-3.5 w-3.5" />
-            Bouclier IA • {label}
+            AI Shield • {label}
           </span>
           <span>{score}/100</span>
         </div>
@@ -83,7 +83,7 @@ export function RulesAuditBadge({
         ) : (
           <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
         )}
-        {loading ? "Audit des règles UMA..." : "Auditer les règles (IA)"}
+        {loading ? "Audit des règles UMA..." : "Audit rules (AI)"}
       </button>
       {error && <span className="text-xs text-rose-400">{error}</span>}
     </div>
