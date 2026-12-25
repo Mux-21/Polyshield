@@ -69,10 +69,14 @@ export function AlertFeed({ tenant, alerts }: { tenant: Tenant; alerts: WhaleAle
       <header className="mb-6 flex flex-col gap-4 border-b border-zinc-800 pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2.5">
-            <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tenant.brand_color }} />
+            {tenant.logo_url || tenant.slug === "main" ? (
+              <img src={tenant.logo_url ?? "/logo.png"} alt={tenant.name} className="h-8 w-8 shrink-0 object-contain" />
+            ) : (
+              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: tenant.brand_color }} />
+            )}
             <h1 className="text-2xl font-bold tracking-tight text-white">{tenant.name}</h1>
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-400">
-              LIVE • ANTI-FAILLES
+              LIVE • VERIFIED
             </span>
           </div>
           <p className="mt-1 text-sm text-zinc-400">
