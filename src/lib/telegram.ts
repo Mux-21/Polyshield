@@ -16,7 +16,7 @@ export interface TelegramAlertPayload {
   umaStatus: string;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -35,6 +35,31 @@ function formatUsd(amount: number): string {
   }).format(amount);
 }
 
+export async function sendTelegramMessage(
+  botToken: string,
+  chatId: string,
+  htmlText: string
+): Promise<void> {
+  const response = await fetch(
+    `https://api.telegram.org/bot${botToken}/sendMessage`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: htmlText,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`Erreur Telegram HTTP ${response.status}: ${body}`);
+  }
+}
+
 export async function sendTelegramAlert(
   botToken: string,
   chatId: string,
@@ -42,18 +67,25 @@ export async function sendTelegramAlert(
 ): Promise<void> {
   const badges: string[] = [];
   if (alert.isFreshWallet) {
-    badges.push(`🚨 <b>FRESH WALLET</b> (${alert.marketsTraded ?? "?"} marchés)`);
+    badges.push(
+      `🚨 <b>FRESH WALLET</b> (${alert.marketsTraded ?? "?"} marchés)`
+    );
   }
   if (alert.umaStatus === "DISPUTED_UMA") {
     badges.push("⚠️ <b>LITIGE UMA EN COURS</b>");
+  } else if (alert.umaStatus === "EXTENDED_REVIEW") {
+    badges.push("🔎 <b>REVUE UMA PROLONGÉE</b>");
   } else if (alert.umaStatus === "PROPOSED_UMA") {
-    badges.push("⏱️ <b>RÉSOLUTION UMA PROPOSÉE (fenêtre 2h)</b>");
+    badges.push("⏱️ <b>RÉSOLUTION UMA PROPOSÉE</b>");
   }
 
   const marketUrl = alert.marketSlug
     ? `https://polymarket.com/event/${encodeURIComponent(alert.marketSlug)}`
     : "https://polymarket.com";
-  const walletUrl = `https://polymarket.com/profile/${encodeURIComponent(alert.walletAddress)}`;
+
+  const walletUrl = `https://polymarket.com/profile/${encodeURIComponent(
+    alert.walletAddress
+  )}`;
 
   const lines = [
     `🐋 <b>${escapeHtml(alert.tenantName)} — SIGNAL FILTRÉ</b>`,
@@ -71,18 +103,5 @@ export async function sendTelegramAlert(
     `🔗 <a href="${marketUrl}">Ouvrir le marché sur Polymarket</a>`,
   ];
 
-  const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text: lines.join("\n"),
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Erreur Telegram HTTP ${response.status}: ${await response.text()}`);
-  }
+  await sendTelegramMessage(botToken, chatId, lines.join("\n"));
 }
